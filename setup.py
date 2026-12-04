@@ -14,12 +14,12 @@ setting = {
                 'name': 'Jav Censored',
                 'list': [
                     {
-                        'uri': 'setting',
-                        'name': '설정',
-                    },
-                    {
                         'uri': 'list',
                         'name': '작업 관리',
+                    },
+                    {
+                        'uri': 'setting',
+                        'name': '설정',
                     },
                     {
                         'uri': 'manual/files/jav_censored.md',
@@ -32,12 +32,12 @@ setting = {
                 'name': 'Jav Uncensored',
                 'list': [
                     {
-                        'uri': 'setting',
-                        'name': '설정',
-                    },
-                    {
                         'uri': 'list',
                         'name': '작업 관리',
+                    },
+                    {
+                        'uri': 'setting',
+                        'name': '설정',
                     },
                 ]
             },
@@ -46,12 +46,12 @@ setting = {
                 'name': 'Western',
                 'list': [
                     {
-                        'uri': 'setting',
-                        'name': '설정',
-                    },
-                    {
                         'uri': 'list',
                         'name': '작업 관리',
+                    },
+                    {
+                        'uri': 'setting',
+                        'name': '설정',
                     },
                 ]
             },
@@ -61,7 +61,7 @@ setting = {
                 'list': [
                     {
                         'uri': 'setting',
-                        'name': '설정',
+                        'name': '작업 관리',
                     },
                 ]
             },

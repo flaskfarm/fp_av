@@ -8,7 +8,7 @@ from pathlib import Path
 # [수정] 클래스 이름을 Uncensored용으로 변경합니다.
 class ModuleJavUncensored(JobPanelMixin, PluginModuleBase):
     def __init__(self, P):
-        super(ModuleJavUncensored, self).__init__(P, 'setting', name='jav_uncensored', scheduler_desc="AV 파일처리 - JavUncensored")
+        super(ModuleJavUncensored, self).__init__(P, 'list', name='jav_uncensored', scheduler_desc="AV 파일처리 - JavUncensored")
 
         self.db_default = {
             f"{self.name}_db_version": "1",

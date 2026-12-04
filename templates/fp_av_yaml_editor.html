@@ -1,0 +1,30 @@
+<link rel="stylesheet" href="{{ url_for('.static', filename='av_yaml_editor.css') }}">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ace.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/theme-monokai.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/mode-yaml.min.js"></script>
+
+<div class="modal fade" id="av_yaml_modal" tabindex="-1" role="dialog" aria-labelledby="av_yaml_title" aria-hidden="true">
+  <div class="modal-dialog modal-lg" role="document">
+    <div class="modal-content">
+      <div class="modal-header d-flex align-items-center justify-content-between">
+        <h5 id="av_yaml_title" class="modal-title"></h5>
+        <div class="d-flex align-items-center">
+          <button type="button" class="av-yaml-fullscreen-btn mr-2" title="화면 최대화/복원" aria-label="화면 최대화/복원" aria-pressed="false"><i class="fa fa-expand" aria-hidden="true"></i></button>
+          <button type="button" class="close" data-dismiss="modal" aria-label="닫기"><span aria-hidden="true">&times;</span></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="av_yaml_status" class="small mb-2" role="status" aria-live="polite"></div>
+        <div id="av_yaml_code"></div>
+        <textarea id="av_yaml_text" class="form-control" aria-label="YAML 원문" spellcheck="false" readonly></textarea>
+      </div>
+      <div class="modal-footer">
+        <label class="mr-auto mb-0 small"><input id="av_yaml_wrap" type="checkbox" checked> 자동 줄바꿈</label>
+        <button id="av_yaml_reload" type="button" class="btn btn-sm btn-outline-secondary">다시 불러오기</button>
+        <button id="av_yaml_save" type="button" class="btn btn-sm btn-primary" disabled>저장</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">닫기</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="{{ url_for('.static', filename='av_yaml_editor.js') }}"></script>

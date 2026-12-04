@@ -108,6 +108,57 @@
       var seconds = Math.max(0, Math.floor((status.finished_at || Date.now()/1000) - status.started_at));
       el('time').textContent = '경과 ' + Math.floor(seconds/60) + '분 ' + seconds%60 + '초';
     }
+    function renderStats() {
+      var section = el('stats');
+      var stats = status.stats;
+      section.hidden = !stats;
+      section.textContent = '';
+      if (!stats) return;
+
+      function line(parent, text, classes) {
+        var row = document.createElement('div');
+        row.className = classes || '';
+        row.textContent = text;
+        parent.appendChild(row);
+      }
+      function counts(row, dry) {
+        var pending = Math.max(0, row.total - row.moved - row.skipped - row.failed - row.checked);
+        var items = ['대상 ' + row.total, '이동 ' + row.moved, '건너뜀 ' + row.skipped, '실패 ' + row.failed];
+        if (dry || row.checked) items.push('검토 ' + row.checked);
+        items.push('미처리 ' + pending);
+        return items.join(' | ');
+      }
+
+      var jobs = stats.jobs || [];
+      var anyDry = jobs.length ? jobs.some(function (job) { return job.dry_run; }) : status.dry_run;
+      var mixed = anyDry && jobs.some(function (job) { return !job.dry_run; });
+      var dryLabel = anyDry ? (mixed ? ' · 드라이런 포함' : ' · 드라이런') : '';
+      line(section, '이번 실행 통계 · ' + (labels[status.state] || status.state) + dryLabel, 'font-weight-bold');
+      if (panel.dataset.module === 'av_yaml') {
+        var files = new Map();
+        jobs.forEach(function (job) {
+          if (!files.has(job.yaml_file)) files.set(job.yaml_file, []);
+          files.get(job.yaml_file).push(job);
+        });
+        files.forEach(function (rows, filename) {
+          var subtotal = {total:0, moved:0, skipped:0, failed:0, checked:0};
+          rows.forEach(function (job) {
+            Object.keys(subtotal).forEach(function (key) { subtotal[key] += job[key]; });
+          });
+          line(section, 'YAML 파일: ' + filename, 'font-weight-bold mt-2');
+          line(section, counts(subtotal, rows.some(function (job) { return job.dry_run; })), 'text-muted');
+          rows.forEach(function (job) {
+            var name = '#' + job.job_index + ' ' + job.job_name + ' / ' + job.module;
+            var state = labels[job.state] || job.state;
+            line(section, name + ' · ' + state + (job.dry_run ? ' · 드라이런' : ''), 'pl-2 mt-1');
+            line(section, counts(job, job.dry_run), 'pl-2 text-muted');
+          });
+        });
+        line(section, '전체 합계 ' + counts(stats, anyDry), 'font-weight-bold mt-2');
+      } else {
+        line(section, counts(stats, anyDry));
+      }
+    }
     function render(snapshot) {
       if ((snapshot.status || {}).updated_at < (status.updated_at || 0)) return;
       status = snapshot.status || {};
@@ -133,6 +184,7 @@
       el('progress').setAttribute('aria-valuenow', percent);
       el('progress').classList.toggle('progress-bar-striped', active());
       el('progress').classList.toggle('progress-bar-animated', active());
+      renderStats();
       (snapshot.logs || []).forEach(function (entry) {
         if (entry.id <= cursor) return;
         var line = document.createElement('div');
