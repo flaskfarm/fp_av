@@ -5,7 +5,7 @@ from .task_western import TaskBase
 
 class ModuleWestern(JobPanelMixin, PluginModuleBase):
     def __init__(self, P):
-        super(ModuleWestern, self).__init__(P, 'setting', name='western', scheduler_desc="AV 파일처리 - Western")
+        super(ModuleWestern, self).__init__(P, 'list', name='western', scheduler_desc="AV 파일처리 - Western")
 
         self.db_default = {
             f"{self.name}_db_version": "1",

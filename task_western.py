@@ -1,4 +1,6 @@
-from .util_jobs import monitored_task, progress, record_saved
+from .util_jobs import (
+    file_not_moved, file_result, folder_result, monitored_task, progress, record_move_result, record_saved, register_files,
+)
 from .util_shared_library import is_shared_library
 from .util_runtime import cooperate, processing_job, metadata_delay
 from .setup import *
@@ -258,6 +260,7 @@ class Task:
         # 1. 파일 목록 수집
         progress('파일 수집', current=0, total=0, item='', force=True)
         all_files = CensoredTask.__collect_initial_files(config, config['module_name'])
+        register_files(all_files)
         if not all_files:
             return
 
@@ -299,7 +302,11 @@ class Task:
             if file in rename_map:
                 effective_name = rename_map[file] + file.suffix
 
-            info = Task.__prepare_western_initial_info(config, file, effective_name)
+            try:
+                info = Task.__prepare_western_initial_info(config, file, effective_name)
+            except Exception:
+                file_result(file, 'failed')
+                raise
             
             if info.get('is_parsed'):
                 parsed_infos.append(info)
@@ -342,13 +349,16 @@ class Task:
                     
                     if config.get('드라이런', False):
                         logger.warning(f"[Dry Run] 기타 파일 이동 예정: '{file.name}' -> '{newfile}'")
+                        file_result(file, 'checked')
                         continue
                     
                     try:
                         if newfile.exists():
                             logger.warning('기타 파일 목적지 충돌로 원본을 보존합니다: %s', file.name)
+                            file_result(file, 'skipped')
                             continue
                         UtilFunc.move(file, newfile)
+                        file_result(file, 'moved')
                         logger.debug(f"기타 파일 이동 (중복 무시): {file.name} -> {target_dir}")
                         
                         entity = task_context['db_model'](config.get('이름'), str(file.parent), file.name)
@@ -356,8 +366,11 @@ class Task:
                         record_saved(entity.save(), config.get('드라이런', False))
                         
                     except Exception as e:
+                        file_result(file, 'failed')
                         logger.error(f"기타 파일 이동 중 오류 ({file.name}): {e}")
             else:
+                for info in etc_files:
+                    file_result(info['original_file'], 'skipped')
                 logger.warning(f"기타 파일({len(etc_files)}개)을 이동할 '처리실패이동폴더'가 설정되지 않아 건너뜁니다.")
         
         # 동반 자막 처리
@@ -1047,6 +1060,7 @@ class Task:
 
             if is_dry_run:
                 logger.warning(f"[Dry Run] 미디어 분석 실패 이동 예정: '{file}' -> '{newfile}'")
+                file_result(file, 'checked')
                 return None
 
             target_dir.mkdir(parents=True, exist_ok=True)
@@ -1077,6 +1091,7 @@ class Task:
 
                 if is_dry_run:
                     logger.warning(f"[Dry Run] 메타 실패 (서브폴더 전체 이동 예정): '{subfolder}' -> '{dst_folder}'")
+                    folder_result(subfolder, 'checked')
                     return None
 
                 dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1086,6 +1101,7 @@ class Task:
                         logger.warning('실패 폴더 목적지 충돌로 원본 폴더를 보존합니다.')
                         return entity.set_move_type('destination_conflict')
                     UtilFunc.move(subfolder, dst_folder)
+                    folder_result(subfolder, 'moved')
                     moved_folders[subfolder_key] = dst_folder
                     info['_companion_folder_move'] = (subfolder, dst_folder)
                     logger.info(f"메타 실패 폴더 전체를 이동했습니다: '{subfolder}' -> '{dst_folder}'")
@@ -1103,6 +1119,7 @@ class Task:
 
                 if is_dry_run:
                     logger.warning(f"[Dry Run] 메타 실패 (단독 파일 이동 예정): '{file}' -> '{newfile}'")
+                    file_result(file, 'checked')
                     return None
 
                 target_dir.mkdir(parents=True, exist_ok=True)
@@ -1233,6 +1250,7 @@ class Task:
                             if base_failed_path:
                                 target_dir = Path(base_failed_path).joinpath("[FAILED_VIDEO]")
                             else:
+                                file_not_moved(info, 'failed')
                                 continue
                     else:
                         target_dir, move_type, _ = Task._get_final_target_path(config, info, task_context, preloaded_meta=meta_info_for_group)
@@ -1243,6 +1261,7 @@ class Task:
                             logger.info(f"{prefix}'{info['original_file'].name}': 메타 매칭 실패 및 실패시 이동 비활성화 정책에 따라 건너뜁니다.")
                         else:
                             logger.warning(f"'{info['original_file'].name}'의 이동 경로를 결정할 수 없어 건너뜁니다.")
+                        file_not_moved(info, 'skipped')
                         continue
                     
                     if move_type in ['no_meta', 'meta_fail']:
@@ -1281,9 +1300,11 @@ class Task:
                     destination = target_dir / info.get('newfilename', info['original_file'].name)
                     if not info['original_file'].exists() and not (move_type in ('no_meta', 'meta_fail') and task_context.get('moved_folders')):
                         logger.warning('영상 원본이 없어 동반자막도 보존합니다: %s', info['original_file'].name)
+                        file_not_moved(info, 'failed')
                         continue
                     if info['original_file'].resolve() == destination.resolve():
                         logger.warning('이미 동일한 파일 경로입니다 (이동 생략): %s', destination)
+                        file_not_moved(info, 'skipped')
                         continue
 
                     duplicate_video = (move_type in valid_scan_types and info.get('file_type') == 'video' and
@@ -1318,6 +1339,7 @@ class Task:
 
                     # 3. 본 영상 이동 (Western 전용 __file_move_logic 호출)
                     entity = Task.__file_move_logic(config, info, db_model, task_context)
+                    record_move_result(info, entity)
                     if bundle and entity and entity.target_path and not info['original_file'].exists():
                         bundle.commit()
                         processed_dirs_for_group.add(current_target_dir_str)
@@ -1350,6 +1372,7 @@ class Task:
 
 
                 except Exception as e:
+                    file_not_moved(info, 'failed')
                     logger.error(f"'{info.get('pure_code', '알 수 없음')}' 파일 처리 중 예외 발생: {e}")
                     logger.debug(traceback.format_exc())
                 finally:

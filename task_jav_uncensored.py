@@ -1,4 +1,4 @@
-from .util_jobs import monitored_task, progress, record_saved
+from .util_jobs import file_not_moved, monitored_task, progress, record_move_result, record_saved
 from .util_shared_library import is_shared_library
 from .util_runtime import cooperate, processing_job, metadata_delay
 from .setup import *
@@ -552,7 +552,8 @@ class Task:
                             if base_failed_path:
                                 target_dir = Path(base_failed_path).joinpath("[FAILED_VIDEO]")
                             else:
-                                continue 
+                                file_not_moved(info, 'failed')
+                                continue
                     else:
                         target_dir, move_type, _ = Task._get_final_target_path(config, info, task_context, preloaded_meta=meta_info_for_group)
 
@@ -562,6 +563,7 @@ class Task:
                             logger.info(f"{prefix}'{info['original_file'].name}': 메타 매칭 실패 및 실패시 이동 비활성화 정책에 따라 건너뜁니다.")
                         else:
                             logger.warning(f"'{info['original_file'].name}'의 이동 경로를 결정할 수 없어 건너뜁니다. (이동 타입: {move_type})")
+                        file_not_moved(info, 'skipped')
                         continue
                     
                     current_target_dir_str = str(target_dir)
@@ -579,9 +581,11 @@ class Task:
                     destination = target_dir / info.get('newfilename', info['original_file'].name)
                     if not info['original_file'].exists():
                         logger.warning('영상 원본이 없어 동반자막도 보존합니다: %s', info['original_file'].name)
+                        file_not_moved(info, 'failed')
                         continue
                     if info['original_file'].resolve() == destination.resolve():
                         logger.warning('이미 동일한 파일 경로입니다 (이동 생략): %s', destination)
+                        file_not_moved(info, 'skipped')
                         continue
 
                     duplicate_video = (move_type in valid_scan_types and info.get('file_type') == 'video' and
@@ -613,6 +617,7 @@ class Task:
 
                     # 3. 본 영상 이동
                     entity = CensoredTask.__file_move_logic(config, info, db_model)
+                    record_move_result(info, entity)
                     if bundle and entity and entity.target_path and not info['original_file'].exists():
                         bundle.commit()
                         processed_dirs_for_group.add(current_target_dir_str)
@@ -643,6 +648,7 @@ class Task:
                                 scan_targets.setdefault(scan_path.parent, (scan_path, entity))
                 
                 except Exception as e:
+                    file_not_moved(info, 'failed')
                     logger.error(f"'{info.get('pure_code', '알 수 없음')}' 파일 처리 중 예외 발생: {e}")
                     logger.debug(traceback.format_exc())
                 finally:

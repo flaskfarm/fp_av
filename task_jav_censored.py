@@ -1,4 +1,6 @@
-from .util_jobs import monitored_task, progress, record_saved
+from .util_jobs import (
+    file_not_moved, file_result, monitored_task, progress, record_move_result, record_saved, register_files,
+)
 from .util_shared_library import is_shared_library
 from .util_runtime import cooperate, processing_job, metadata_delay
 from .setup import *
@@ -247,6 +249,7 @@ class Task:
         logger.debug(f"처리 파일 목록 생성")
         progress('파일 수집', current=0, total=0, item='', force=True)
         all_files = Task.__collect_initial_files(config, config['module_name'])
+        register_files(all_files)
         if not all_files:
             logger.info("처리할 파일이 없습니다.")
             return
@@ -259,7 +262,11 @@ class Task:
         for prepare_index, file in enumerate(all_files):
             progress(current=prepare_index, item=file.name)
             cooperate()
-            info = Task.__prepare_initial_info(config, file)
+            try:
+                info = Task.__prepare_initial_info(config, file)
+            except Exception:
+                file_result(file, 'failed')
+                raise
             if info.get('is_parsed'):
                 parsed_infos.append(info)
             else:
@@ -304,13 +311,16 @@ class Task:
                     
                     if config.get('드라이런', False):
                         logger.warning(f"[Dry Run] 기타 파일 이동 예정: '{file.name}' -> '{newfile}'")
+                        file_result(file, 'checked')
                         continue
                     
                     try:
                         if newfile.exists():
                             logger.warning('기타 파일 목적지 충돌로 원본을 보존합니다: %s', file.name)
+                            file_result(file, 'skipped')
                             continue
                         UtilFunc.move(file, newfile)
+                        file_result(file, 'moved')
                         logger.debug(f"기타 파일 이동 (중복 무시): {file.name} -> {target_dir}")
                         
                         entity = task_context['db_model'](config.get('이름'), str(file.parent), file.name)
@@ -318,8 +328,11 @@ class Task:
                         record_saved(entity.save(), config.get('드라이런', False))
                         
                     except Exception as e:
+                        file_result(file, 'failed')
                         logger.error(f"기타 파일 이동 중 오류 ({file.name}): {e}")
             else:
+                for info in etc_files:
+                    file_result(info['original_file'], 'skipped')
                 logger.warning(f"기타 파일({len(etc_files)}개)을 이동할 '처리실패이동폴더'가 설정되지 않아 건너뜁니다.")
         
         if is_companion_enabled:
@@ -570,6 +583,7 @@ class Task:
         target_root_str = config.get('처리실패이동폴더', '').strip()
         if not target_root_str:
             logger.warning(f"'{file_path.name}'을 이동할 '처리실패이동폴더'가 설정되지 않았습니다.")
+            file_result(file_path, 'skipped')
             return
 
         target_dir = Path(target_root_str).joinpath("[NO LABEL]")
@@ -579,6 +593,7 @@ class Task:
         if is_dry_run:
             log_msg = f"[Dry Run] 품번 추출 실패: '{file_path.name}' -> '{target_file}' (이동 예정)"
             logger.warning(log_msg)
+            file_result(file_path, 'checked')
             return
 
         try:
@@ -586,11 +601,14 @@ class Task:
 
             if target_file.exists():
                 logger.warning(f"NO LABEL 목적지 충돌로 원본을 보존합니다: {file_path.name}")
+                file_result(file_path, 'skipped')
                 return
 
             UtilFunc.move(file_path, target_file)
+            file_result(file_path, 'moved')
             logger.info(f"품번 추출 실패 파일을 이동: {target_file}")
         except Exception as e:
+            file_result(file_path, 'failed')
             logger.error(f"{file_path.name} 이동 중 오류: {e}")
 
 
@@ -1378,7 +1396,8 @@ class Task:
                             if base_failed_path:
                                 target_dir = Path(base_failed_path).joinpath("[FAILED_VIDEO]")
                             else:
-                                continue 
+                                file_not_moved(info, 'failed')
+                                continue
                     else:
                         target_dir, move_type, _ = Task._get_final_target_path(config, info, task_context, preloaded_meta=meta_info_for_group)
                     
@@ -1388,6 +1407,7 @@ class Task:
                             logger.info(f"{prefix}'{info['original_file'].name}': 메타 매칭 실패 및 실패시 이동 비활성화 정책에 따라 건너뜁니다.")
                         else:
                             logger.warning(f"'{info['original_file'].name}'의 이동 경로를 결정할 수 없어 건너뜁니다. (이동 타입: {move_type})")
+                        file_not_moved(info, 'skipped')
                         continue
                     
                     current_target_dir_str = str(target_dir)
@@ -1405,9 +1425,11 @@ class Task:
                     destination = target_dir / info.get('newfilename', info['original_file'].name)
                     if not info['original_file'].exists():
                         logger.warning('영상 원본이 없어 동반자막도 보존합니다: %s', info['original_file'].name)
+                        file_not_moved(info, 'failed')
                         continue
                     if info['original_file'].resolve() == destination.resolve():
                         logger.warning('이미 동일한 파일 경로입니다 (이동 생략): %s', destination)
+                        file_not_moved(info, 'skipped')
                         continue
 
                     duplicate_video = (move_type in valid_scan_types and info.get('file_type') == 'video' and
@@ -1439,6 +1461,7 @@ class Task:
 
                     # 3. 본 영상 이동
                     entity = Task.__file_move_logic(config, info, db_model)
+                    record_move_result(info, entity)
                     if bundle and entity and entity.target_path and not info['original_file'].exists():
                         bundle.commit()
                         processed_dirs_for_group.add(current_target_dir_str)
@@ -1469,6 +1492,7 @@ class Task:
                                 scan_targets.setdefault(scan_path.parent, (scan_path, entity))
                 
                 except Exception as e:
+                    file_not_moved(info, 'failed')
                     logger.error(f"'{info.get('pure_code', '알 수 없음')}' 파일 처리 중 예외 발생: {e}")
                     logger.debug(traceback.format_exc())
                 finally:
@@ -1516,16 +1540,20 @@ class Task:
 
         # Dry Run 모드일 경우, 로그만 남기고 조기 리턴
         if is_dry_run:
+            outcome = 'checked'
             log_msg = f"[Dry Run] 원본: {file}\n"
             log_msg += f"         이동: {newfile} (타입: {move_type})\n"
 
             if move_type == "no_meta" and not config.get('메타매칭실패시이동폴더', ''):
+                outcome = 'skipped'
                 log_msg += f"         결과: '메타매칭실패시이동폴더'가 비어있어 건너뛸 예정"
             elif move_type == "failed_video" and not (config.get('처리실패이동폴더', '') or config.get('미디어정보실패시이동경로')):
+                outcome = 'skipped'
                 log_msg += f"         결과: '처리실패이동폴더'가 비어있어 건너뛸 예정"
             elif state in ('duplicate', 'conflict') or UtilFunc.is_duplicate(file, newfile, config):
                 remove_path_str = config.get('중복파일이동폴더', '')
                 if not remove_path_str:
+                    outcome = 'skipped'
                     log_msg += f"         결과: 중복 파일, '중복파일이동폴더'가 비어있어 건너뛸 예정"
                 else:
                     log_msg += f"         결과: 중복 파일, {remove_path_str}로 이동될 예정"
@@ -1533,11 +1561,15 @@ class Task:
                 log_msg += f"         결과: 정상적으로 이동될 예정"
 
             logger.warning(log_msg)
+            file_result(file, outcome)
             subtitle_video = newfile
             if state in ('duplicate', 'conflict') or UtilFunc.is_duplicate(file, newfile, config):
                 quarantine = str(config.get('중복파일이동폴더') or '').strip()
                 subtitle_video = UtilFunc.unique_destination(Path(quarantine) / newfilename) if quarantine else None
             for sub, name, collision in Task.companion_subtitle_names(config, info, subtitle_video or newfile):
+                held = (outcome == 'skipped' or not subtitle_video or sub.get('_subtitle_pairing') == 'ambiguous'
+                        or (collision and not str(config.get('중복파일이동폴더') or '').strip()))
+                file_result(sub['original_file'], 'skipped' if held else 'checked')
                 logger.warning('[Dry Run] 동반자막: %s -> %s%s', sub['original_file'].name,
                                str(subtitle_video.parent / name) if subtitle_video else '원본 보존',
                                ' (이름 충돌 시 해당 자막만 격리/보존)' if collision else '')
@@ -1967,6 +1999,8 @@ class Task:
             return
         video = Path(entity.target_path)
         if info['original_file'].exists() or not video.is_file():
+            for sub in info.get('companion_subs_list') or ():
+                file_result(sub['original_file'], 'skipped')
             return
         folder_move = info.get('_companion_folder_move')
         for sub, name, collision in Task.companion_subtitle_names(config, info, video):
@@ -1980,10 +2014,12 @@ class Task:
                     sub['_subtitle_status'] = 'folder_moved'
                 elif sub.get('_subtitle_pairing') == 'ambiguous':
                     sub['_subtitle_status'] = 'held'
+                    file_result(source, 'skipped')
                     logger.warning('동일 우선순위의 영상이 여러 개여서 자막 원본을 보존합니다: %s', source.name)
                     continue
                 elif not source.is_file():
                     sub['_subtitle_status'] = 'source_missing'
+                    file_result(source, 'failed')
                     continue
                 else:
                     duplicate = str(entity.move_type or '').endswith('_already_exist')
@@ -1995,6 +2031,7 @@ class Task:
                         quarantine = str(config.get('중복파일이동폴더') or '').strip()
                         if not quarantine:
                             sub['_subtitle_status'] = 'collision'
+                            file_result(source, 'skipped')
                             logger.warning('자막 이름 충돌, 중복 폴더 미지정으로 원본 보존: %s', source.name)
                             continue
                         destination = Path(quarantine) / name
@@ -2009,6 +2046,7 @@ class Task:
                             quarantine = str(config.get('중복파일이동폴더') or '').strip()
                             if not quarantine:
                                 sub['_subtitle_status'] = 'collision'
+                                file_result(source, 'skipped')
                                 logger.warning('자막 목적지 경합, 원본 보존: %s', source.name)
                                 continue
                             destination = Path(quarantine) / name
@@ -2016,12 +2054,14 @@ class Task:
                             target = UtilFunc.move_unique(source, destination, group_stem=video.stem)
                             moved_type = 'companion_subtitle_collision'
                     sub['_subtitle_status'] = 'moved'
+                file_result(source, 'moved')
                 sub['_prepared_subtitle_target'] = str(target)
                 sub.update(target_dir=Path(target).parent, newfilename=Path(target).name, move_type=moved_type)
                 record = model_class(config.get('이름'), str(source.parent), source.name)
                 record_saved(record.set_target(Path(target)).set_move_type(moved_type).save())
             except Exception as exc:
                 sub['_subtitle_status'] = 'held'
+                file_result(source, 'failed')
                 logger.warning('영상 결과는 유지하고 자막 이동을 보류합니다: %s (%s)', source.name, exc)
 
     @staticmethod

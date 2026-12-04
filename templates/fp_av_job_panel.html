@@ -30,7 +30,10 @@
         {% for filename in arg.get('yaml_files', []) %}
         <div class="d-flex flex-wrap align-items-center mb-2" style="gap:8px">
           <label class="mb-0" style="min-width:0;overflow-wrap:anywhere"><input type="checkbox" class="av-job-yaml-file" value="{{ filename }}"> {{ filename }}</label>
-          <button type="button" class="btn btn-sm btn-primary av-job-yaml-run" data-filename="{{ filename }}">실행</button>
+          <div class="d-inline-flex">
+            <button type="button" class="btn btn-sm btn-primary av-job-yaml-run" data-filename="{{ filename }}">실행</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ml-2 av-job-yaml-edit" data-filename="{{ filename }}">편집</button>
+          </div>
         </div>
         {% else %}
         <div>db 폴더에 fp_av_*.yaml 파일이 없습니다.</div>
@@ -44,7 +47,7 @@
         <button type="button" class="btn btn-sm btn-primary mr-2 av-job-start">{{ '선택 실행' if av_panel_module.endswith('_yaml') else '1회 실행' }}</button>
         <button type="button" class="btn btn-sm {{ 'btn-secondary' if av_panel_module == 'av_yaml' else 'btn-outline-secondary' }} mr-2 av-job-dryrun" aria-pressed="false">드라이런 OFF</button>
         <button type="button" class="btn btn-sm {{ 'btn-danger' if av_panel_module == 'av_yaml' else 'btn-outline-danger' }} mr-2 av-job-stop" disabled>작업 중단</button>
-        <button type="button" class="btn btn-sm {{ 'btn-secondary' if av_panel_module == 'av_yaml' else 'btn-outline-secondary' }} mr-2 av-job-reset" title="작업 종료 후 진행 상황과 로그를 초기화합니다.">상태 초기화</button>
+        <button type="button" class="btn btn-sm {{ 'btn-secondary' if av_panel_module == 'av_yaml' else 'btn-outline-secondary' }} mr-2 av-job-reset" title="작업 종료 후 진행 상황, 통계, 로그를 초기화합니다.">상태 초기화</button>
         <small class="av-job-time text-muted"></small>
       </div>
       {% if av_panel_module == 'av_yaml' %}
@@ -73,6 +76,7 @@
       <div class="progress mb-2" style="height: 18px;">
         <div class="progress-bar av-job-progress" role="progressbar" aria-label="현재 단계 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="width:0%">0%</div>
       </div>
+      <section class="av-job-stats border rounded p-2 mb-2 small text-break" aria-label="이번 실행 통계" hidden></section>
       <div class="av-job-source small text-muted"></div>
       <div class="av-job-item small mb-2 text-break" aria-live="polite"></div>
       <div class="d-flex justify-content-between align-items-center mt-3 mb-1">
@@ -84,4 +88,7 @@
   </div>
 </div>
 <script src="{{ url_for('.static', filename='job_panel.js') }}"></script>
+{% if av_panel_module == 'av_yaml' %}
+{% include "fp_av_yaml_editor.html" %}
+{% endif %}
 {% endif %}

@@ -7,7 +7,7 @@ from pathlib import Path
 
 class ModuleJavCensored(JobPanelMixin, PluginModuleBase):
     def __init__(self, P):
-        super(ModuleJavCensored, self).__init__(P, 'setting', name='jav_censored', scheduler_desc="AV 파일처리 - JavCensored")
+        super(ModuleJavCensored, self).__init__(P, 'list', name='jav_censored', scheduler_desc="AV 파일처리 - JavCensored")
         self.db_default = {
             f"{self.name}_db_version": "1",
             # auto

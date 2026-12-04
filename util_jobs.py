@@ -1,10 +1,12 @@
 """Cross-process AV job status and bounded logs, independent of file rotation."""
 import json
 import logging
+import os
 import sqlite3
 import time
 import traceback
 import uuid
+from bisect import bisect_left
 from contextvars import ContextVar
 from contextlib import contextmanager
 from functools import wraps
@@ -12,6 +14,10 @@ from pathlib import Path
 
 _ACTIVE = ('queued', 'running', 'stopping')
 _current = ContextVar('fp_av_current_job', default=None)
+
+
+def _stats():
+    return dict(total=0, moved=0, skipped=0, failed=0, checked=0)
 
 
 class JobCancelled(BaseException):
@@ -55,7 +61,7 @@ class JobStore:
             status = dict(family=family, run_id=uuid.uuid4().hex, task_id=task_id,
                           source=source, mode=mode, state='queued', stage='실행 대기',
                           item='', job_name='', current=0, total=0, stop_requested=False,
-                          dry_run=dry_run, list_revision=0,
+                          dry_run=dry_run, list_revision=0, stats=dict(_stats(), jobs=[]),
                           started_at=now, updated_at=now, finished_at=None)
             self.write(db, family, status)
             db.execute('DELETE FROM logs WHERE family=?', (family,))
@@ -193,6 +199,10 @@ class Monitor(logging.Handler):
         super().__init__()
         self.backend, self.status = backend, status
         self.status.setdefault('dry_run', False)
+        self.stats = self.status.setdefault('stats', dict(_stats(), jobs=[]))
+        self.yaml_job = None
+        self.files = {}
+        self.sorted_files = None
         self.pending = []
         self.last_check = self.last_flush = 0
         self.setFormatter(logging.Formatter('[%(asctime)s] %(levelname)s %(message)s', datefmt='%H:%M:%S'))
@@ -222,9 +232,96 @@ class Monitor(logging.Handler):
             raise JobCancelled()
         # Never overwrite a stop request with the worker's local copy.
         result = self.backend.update(self.status['family'], self.status['run_id'],
-                                     **{k: self.status[k] for k in ('stage', 'item', 'current', 'total', 'job_name', 'dry_run')})
+                                     **{k: self.status[k] for k in ('stage', 'item', 'current', 'total', 'job_name', 'dry_run', 'stats')})
         if result is None:
             raise JobCancelled()
+
+    def add_files(self, files):
+        self.files = dict.fromkeys(Path(os.path.abspath(file)) for file in files or ())
+        self.sorted_files = None
+        self.stats['total'] += len(self.files)
+        if self.yaml_job is not None:
+            self.yaml_job['total'] = len(self.files)
+
+    def set_result(self, file, result):
+        if file not in self.files:
+            return
+        previous = self.files[file]
+        if previous == 'moved' or (previous is not None and result != 'moved'):
+            return
+        self.files[file] = result
+        rows = (self.stats,) if self.yaml_job is None else (self.stats, self.yaml_job)
+        for row in rows:
+            if previous is not None:
+                row[previous] -= 1
+            row[result] += 1
+
+    def set_folder_result(self, folder, result):
+        # Path ordering keeps descendants contiguous, without a storage walk.
+        if self.sorted_files is None:
+            self.sorted_files = sorted(self.files)
+        index = bisect_left(self.sorted_files, folder)
+        while index < len(self.sorted_files) and self.sorted_files[index].is_relative_to(folder):
+            self.set_result(self.sorted_files[index], result)
+            index += 1
+
+
+def register_files(files):
+    monitor = _current.get()
+    if monitor:
+        monitor.add_files(files)
+
+
+def file_result(file, result):
+    monitor = _current.get()
+    if monitor:
+        monitor.set_result(Path(os.path.abspath(file)), result)
+
+
+def folder_result(folder, result):
+    monitor = _current.get()
+    if monitor:
+        monitor.set_folder_result(Path(os.path.abspath(folder)), result)
+
+
+def file_not_moved(info, result):
+    file_result(info['original_file'], result)
+    for sub in info.get('companion_subs_list') or ():
+        file_result(sub['original_file'], 'skipped')
+
+
+def record_move_result(info, entity):
+    if entity is None:  # Dry-run decisions are recorded where they are made.
+        return
+    if entity.target_path:
+        file_result(info['original_file'], 'moved')
+    else:
+        result = 'failed' if entity.move_type in ('move_fail', 'source_missing') else 'skipped'
+        file_not_moved(info, result)
+
+
+@contextmanager
+def yaml_job_stats(filename, index, name, module, dry_run):
+    monitor = _current.get()
+    if monitor is None:
+        yield
+        return
+    job = dict(_stats(), yaml_file=filename, job_index=index, job_name=name, module=module,
+               state='running', dry_run=bool(dry_run))
+    monitor.stats['jobs'].append(job)
+    monitor.yaml_job = job
+    try:
+        yield
+    except JobCancelled:
+        job['state'] = 'stopped'
+        raise
+    except Exception:
+        job['state'] = 'failed'
+        raise
+    else:
+        job['state'] = 'completed'
+    finally:
+        monitor.yaml_job = None
 
 
 def checkpoint():
@@ -238,6 +335,8 @@ def progress(stage=None, current=None, total=None, item=None, job_name=None, for
     if monitor:
         if job_name is not None and getattr(monitor, 'yaml_job_label', None):
             job_name = monitor.yaml_job_label
+        if dry_run is not None and monitor.yaml_job is not None:
+            monitor.yaml_job['dry_run'] = dry_run
         monitor.checkpoint(force=force, **{k: v for k, v in
                            dict(stage=stage, current=current, total=total, item=item, job_name=job_name, dry_run=dry_run).items() if v is not None})
 
@@ -304,7 +403,7 @@ def monitored_task(family):
             finally:
                 try:
                     monitor.flush()
-                    backend.update(channel, status['run_id'], state=state, stage=stage, finished_at=time.time())
+                    backend.update(channel, status['run_id'], state=state, stage=stage, finished_at=time.time(), stats=monitor.stats)
                 finally:
                     logger.removeHandler(monitor)
                     _current.reset(token)
